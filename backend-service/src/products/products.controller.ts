@@ -79,12 +79,21 @@ export class ProductsController {
       },
     },
   })
+  @ApiQuery({ name: 'dryRun', required: false, type: Boolean, description: 'Doar raport: nu scrie fișiere și nici în baza de date' })
+  @ApiQuery({ name: 'overwriteImages', required: false, type: Boolean, description: 'Înlocuiește și imaginile setate manual' })
   @UseInterceptors(FileInterceptor('file'))
-  async importProducts(@UploadedFile() file: Express.Multer.File) {
+  async importProducts(
+    @UploadedFile() file: Express.Multer.File,
+    @Query('dryRun') dryRun?: string,
+    @Query('overwriteImages') overwriteImages?: string,
+  ) {
     if (!file) {
       throw new BadRequestException('Niciun fișier încărcat.');
     }
-    return this.productsService.importFromXlsx(file.buffer);
+    return this.productsService.importFromXlsx(file.buffer, {
+      dryRun: dryRun === 'true',
+      overwriteImages: overwriteImages === 'true',
+    });
   }
 
   @Put(':id')

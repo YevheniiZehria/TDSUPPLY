@@ -4,6 +4,10 @@ import { Storage } from '@google-cloud/storage';
 import { existsSync, writeFileSync, mkdirSync } from 'fs';
 import { join, extname } from 'path';
 
+// Același director pe care îl servește ServeStaticModule (app.module: join(__dirname, '..', 'public')).
+// Nu depindem de process.cwd(): în Docker procesul pornește din /app, nu din backend-service.
+const PRODUCTS_DIR = join(__dirname, '..', '..', 'public', 'products');
+
 @Injectable()
 export class UploadsService {
   private readonly logger = new Logger(UploadsService.name);
@@ -38,6 +42,21 @@ export class UploadsService {
     }
   }
 
+  /**
+   * Salvează un buffer (ex. imagine extrasă din Excel) cu un nume determinist.
+   * Dacă fișierul există deja local (același hash în nume), nu îl rescrie — import idempotent.
+   */
+  async saveBuffer(buffer: Buffer, filename: string, mimetype: string): Promise<string> {
+    const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '-');
+    if (this.storage && this.bucketName) {
+      return this.uploadToGcs(buffer, safeName, mimetype);
+    }
+    if (existsSync(join(PRODUCTS_DIR, safeName))) {
+      return `/public/products/${safeName}`;
+    }
+    return this.saveToLocalDisk(buffer, safeName);
+  }
+
   private async uploadToGcs(buffer: Buffer, filename: string, mimetype: string): Promise<string> {
     try {
       const bucket = this.storage!.bucket(this.bucketName!);
@@ -63,7 +82,7 @@ export class UploadsService {
 
   private saveToLocalDisk(buffer: Buffer, filename: string): Promise<string> {
     try {
-      const uploadPath = join(process.cwd(), 'public', 'products');
+      const uploadPath = PRODUCTS_DIR;
       if (!existsSync(uploadPath)) {
         mkdirSync(uploadPath, { recursive: true });
       }

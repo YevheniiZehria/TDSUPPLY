@@ -5,6 +5,35 @@ import * as xlsx from 'xlsx';
 import { ProductEntity } from './product.entity';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
+import { UploadsService } from './uploads.service';
+import { extractSheetImages, matchProductImages, PictureHeader, SheetImage } from './xlsx-images';
+
+export interface ImportImageReport {
+  code: string;
+  sheet: string;
+  excelRow: number;
+  picture: string | null;
+  pictureCell: string | null;
+  reason: string;
+}
+
+export interface ImportResult {
+  importedCount: number;
+  dryRun: boolean;
+  imagesFound: number;
+  imagesSaved: number;
+  productsWithImage: number;
+  productsWithoutImage: number;
+  productsImageKept: number;
+  unusedImages: Array<{ sheet: string; cell: string }>;
+  report: ImportImageReport[];
+}
+
+const colLetter = (c: number): string => {
+  let s = '';
+  for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+  return s;
+};
 
 // ─── Seed data (din catalogul static YP Dental 2026) ────────────────────────
 const SEED_PRODUCTS = [
@@ -142,6 +171,7 @@ export class ProductsService implements OnModuleInit {
   constructor(
     @InjectRepository(ProductEntity)
     private readonly productRepo: Repository<ProductEntity>,
+    private readonly uploadsService: UploadsService,
   ) {}
 
   async onModuleInit() {
@@ -262,7 +292,10 @@ export class ProductsService implements OnModuleInit {
     };
   }
 
-  async importFromXlsx(buffer: Buffer): Promise<{ importedCount: number }> {
+  async importFromXlsx(
+    buffer: Buffer,
+    opts: { dryRun?: boolean; overwriteImages?: boolean } = {},
+  ): Promise<ImportResult> {
     const workbook = xlsx.read(buffer, { type: 'buffer' });
     const parsedProducts: any[] = [];
 
@@ -297,16 +330,25 @@ export class ProductsService implements OnModuleInit {
       const sheet = workbook.Sheets['Zirconia +Glass Ceramic'];
       const rows = xlsx.utils.sheet_to_json(sheet, { header: 1 }) as any[];
       let currentModel = '';
+      let currentSpec: unknown = '';
       for (let i = 4; i < rows.length; i++) {
         const row = rows[i];
         if (!row) continue;
-        if (row[0]) currentModel = cleanString(row[0]);
-        const spec = row[2];
+        // Model și Specificația sunt celule îmbinate pe tot blocul (ex. A5:A13, C5:C13) —
+        // doar primul rând are valoarea; o propagăm pe rândurile de grosime ale blocului.
+        if (row[0]) {
+          currentModel = cleanString(row[0]);
+          currentSpec = row[2];
+        } else if (row[2]) {
+          currentSpec = row[2];
+        }
+        const spec = currentSpec;
         const thickness = row[3];
         const zirconiaPrice = extractPrice(row[6] || row[5]);
 
         if (currentModel && spec && thickness && zirconiaPrice) {
           parsedProducts.push({
+            _src: { sheet: 'Zirconia +Glass Ceramic', row0: i, keyCol0: 0 },
             code: `ZIRC-${currentModel}-${spec}-${thickness}`.replace(/\s+/g, '-').toUpperCase(),
             name: {
               ro: `Zirconia ${currentModel} ø${spec}mm grosime ${thickness}mm`,
@@ -331,6 +373,7 @@ export class ProductsService implements OnModuleInit {
         if (glassModel && glassPrice) {
           const modelClean = cleanString(glassModel);
           parsedProducts.push({
+            _src: { sheet: 'Zirconia +Glass Ceramic', row0: i, keyCol0: 8 },
             code: `GLASS-${modelClean.substring(0, 15)}`.replace(/[^a-zA-Z0-9]/g, '-').toUpperCase(),
             name: { ro: modelClean, en: modelClean },
             category: 'glass-ceramic',
@@ -361,6 +404,7 @@ export class ProductsService implements OnModuleInit {
         const remarks = cleanString(row[2]);
         if (price) {
           parsedProducts.push({
+            _src: { sheet: 'milling machine+furnace', row0: i, keyCol0: 0 },
             code: `MILL-${model}`.replace(/[^a-zA-Z0-9]/g, '-').toUpperCase(),
             name: {
               ro: `Mașină de frezat / Cuptor ${model}`,
@@ -399,6 +443,7 @@ export class ProductsService implements OnModuleInit {
         if (currentType && spec && thickness && price) {
           const shadeStr = shade ? ` (${cleanString(shade)})` : '';
           parsedProducts.push({
+            _src: { sheet: 'PEEK+PMMA+WAX', row0: i, keyCol0: 0 },
             code: `CAD-${currentType}-${spec}-${thickness}`.replace(/[^a-zA-Z0-9]/g, '-').toUpperCase(),
             name: {
               ro: `${currentType} ø${spec}mm grosime ${thickness}mm${shadeStr}`,
@@ -433,6 +478,7 @@ export class ProductsService implements OnModuleInit {
         if ((name || model) && price && name !== 'Product name' && model !== 'Model') {
           const fullName = name && model ? `${name} ${model}` : (name || model);
           parsedProducts.push({
+            _src: { sheet: 'scanner+printer', row0: i, keyCol0: 0 },
             code: `SCAN-${fullName.substring(0, 15)}`.replace(/[^a-zA-Z0-9]/g, '-').toUpperCase(),
             name: { ro: fullName, en: fullName },
             category: 'scanners-printers',
@@ -465,6 +511,7 @@ export class ProductsService implements OnModuleInit {
         if (name && price && name !== 'Product name') {
           const fullName = `${name} ${spec} ${color}`.trim();
           parsedProducts.push({
+            _src: { sheet: 'Composite+Flexible material', row0: i, keyCol0: 0 },
             code: `COMP-${fullName.substring(0, 15)}`.replace(/[^a-zA-Z0-9]/g, '-').toUpperCase(),
             name: { ro: fullName, en: fullName },
             category: 'composite-materials',
@@ -483,6 +530,95 @@ export class ProductsService implements OnModuleInit {
       }
     }
 
+    // ── Imagini încorporate: asociere strictă imagine ↔ bloc de produs ──
+    const sheetImages = extractSheetImages(buffer);
+    const pictureHeaders = new Map<string, PictureHeader[]>();
+    for (const sheetName of sheetImages.keys()) {
+      const ws = workbook.Sheets[sheetName];
+      if (!ws) continue;
+      const rows = xlsx.utils.sheet_to_json(ws, { header: 1 }) as unknown[][];
+      const headers: PictureHeader[] = [];
+      rows.forEach((row, r) => {
+        const cells = row || [];
+        const rowCols = cells
+          .map((v, c) => (v !== undefined && v !== null && v !== '' ? c : -1))
+          .filter((c) => c >= 0);
+        cells.forEach((cell, c) => {
+          if (typeof cell === 'string' && /^\s*picture\s*$/i.test(cell)) headers.push({ row0: r, col0: c, rowCols });
+        });
+      });
+      pictureHeaders.set(sheetName, headers);
+    }
+
+    // Rândurile de antet ale sub-tabelelor (cele care conțin „Picture") nu sunt produse.
+    for (let k = parsedProducts.length - 1; k >= 0; k--) {
+      const src = parsedProducts[k]._src as { sheet: string; row0: number; keyCol0: number } | undefined;
+      // Doar dacă antetul aparține tabelului produsului (are etichetă în coloana-cheie a produsului).
+      if (src && (pictureHeaders.get(src.sheet) ?? []).some((h) => h.row0 === src.row0 && h.rowCols.includes(src.keyCol0))) {
+        parsedProducts.splice(k, 1);
+      }
+    }
+
+    const savedByHash = new Map<string, string>();
+    const usedImages = new Set<SheetImage>();
+    const report: ImportImageReport[] = [];
+    const imagesFor = new Map<string, string[]>(); // cod produs (upper) → URL-uri
+    let imagesSaved = 0;
+
+    for (const p of parsedProducts) {
+      const src = p._src as { sheet: string; row0: number; keyCol0: number } | undefined;
+      const info = src ? sheetImages.get(src.sheet) : undefined;
+      if (!src || !info) continue;
+      const match = matchProductImages(info, pictureHeaders.get(src.sheet) ?? [], src.row0, src.keyCol0);
+      const urls: string[] = [];
+      for (const img of match.images) {
+        usedImages.add(img);
+        let url = savedByHash.get(img.hash);
+        if (!url) {
+          const base = `xlsx-${toSlug(src.sheet)}-${toSlug(String(p.name?.en ?? p.code)).slice(0, 40)}-${img.hash.slice(0, 10)}.${img.ext}`;
+          url = opts.dryRun
+            ? `(dry-run) ${base}`
+            : await this.uploadsService.saveBuffer(img.data, base, img.ext === 'jpg' ? 'image/jpeg' : `image/${img.ext}`);
+          savedByHash.set(img.hash, url);
+          imagesSaved++;
+        }
+        urls.push(url);
+      }
+      if (urls.length) imagesFor.set(String(p.code).toUpperCase(), urls);
+      const first = match.images[0];
+      report.push({
+        code: p.code,
+        sheet: src.sheet,
+        excelRow: src.row0 + 1,
+        picture: urls[0] ?? null,
+        pictureCell: first ? `${colLetter(first.col0)}${first.row0 + 1}` : null,
+        reason: match.reason,
+      });
+    }
+
+    const unusedImages: Array<{ sheet: string; cell: string }> = [];
+    let imagesFound = 0;
+    for (const [sheet, info] of sheetImages) {
+      imagesFound += info.images.length;
+      for (const img of info.images) {
+        if (!usedImages.has(img)) unusedImages.push({ sheet, cell: `${colLetter(img.col0)}${img.row0 + 1}` });
+      }
+    }
+
+    const summary = {
+      dryRun: !!opts.dryRun,
+      imagesFound,
+      imagesSaved,
+      productsWithImage: imagesFor.size,
+      productsWithoutImage: report.filter((r) => !r.picture).length,
+      unusedImages,
+      report,
+    };
+
+    if (opts.dryRun) {
+      return { importedCount: parsedProducts.length, productsImageKept: 0, ...summary };
+    }
+
     // Fetch all existing products to check code and slug in memory (prevents N+1 database queries)
     const allProducts = await this.productRepo.find();
     const existingMap = new Map<string, ProductEntity>(
@@ -498,6 +634,8 @@ export class ProductsService implements OnModuleInit {
 
     const productsToSaveMap = new Map<string, ProductEntity>();
     let importedCount = 0;
+    let productsImageKept = 0;
+    const imageSetThisImport = new Set<string>();
 
     for (const p of parsedProducts) {
       const upperCode = p.code.toUpperCase();
@@ -544,6 +682,21 @@ export class ProductsService implements OnModuleInit {
           tags: p.tags,
         });
       }
+      // Imaginile din Excel: nu suprascriem imaginile setate manual decât la cerere
+      // Coduri duplicate în același Excel: ultimul rând câștigă și la date, deci și la imagine
+      // (altfel imaginea primului rând ar rămâne lipită de numele/prețul ultimului).
+      const xlsxImages = imagesFor.get(upperCode);
+      if (xlsxImages) {
+        // Protejăm doar imaginile încărcate manual; cele dintr-un import Excel anterior (xlsx-*) se actualizează.
+        const fromPreviousImport = /\/xlsx-[^/]+$/.test(productToSave.image ?? '');
+        if (!productToSave.image || fromPreviousImport || opts.overwriteImages || imageSetThisImport.has(upperCode)) {
+          imageSetThisImport.add(upperCode);
+          productToSave.image = xlsxImages[0];
+          productToSave.images = xlsxImages;
+        } else {
+          productsImageKept++;
+        }
+      }
       productsToSaveMap.set(upperCode, productToSave);
       importedCount++;
     }
@@ -555,6 +708,6 @@ export class ProductsService implements OnModuleInit {
       await this.productRepo.save(productsToSave);
     }
 
-    return { importedCount };
+    return { importedCount, productsImageKept, ...summary };
   }
 }
