@@ -203,7 +203,7 @@ export class UserAuthService {
 
     // Numărăm comenzile per user folosind un query raw (evităm dependința circulară cu OrdersModule)
     const userIds = users.map(u => u.id);
-    let orderCounts: Record<string, number> = {};
+    const orderCounts: Record<string, number> = {};
 
     if (userIds.length > 0) {
       const rows: Array<{ userId: string; count: string }> = await this.userRepo.manager

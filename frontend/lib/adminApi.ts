@@ -1,4 +1,5 @@
 import type { Product, ProductStats, SiteSettings } from './api';
+import { readErrorMessage } from './api';
 
 const apiEnv = process.env.NEXT_PUBLIC_API_URL || '';
 const BASE = apiEnv.endsWith('/api') ? apiEnv : (apiEnv ? `${apiEnv}/api` : '/api');
@@ -22,8 +23,7 @@ async function adminFetch<T>(path: string, options: RequestInit = {}): Promise<T
     throw new Error('UNAUTHORIZED');
   }
   if (!res.ok) {
-    const body = await res.text();
-    throw new Error(body || `HTTP ${res.status}`);
+    throw new Error(await readErrorMessage(res));
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
@@ -90,8 +90,7 @@ export async function adminUploadImage(file: File): Promise<{ url: string }> {
   });
 
   if (!res.ok) {
-    const body = await res.text();
-    throw new Error(body || `HTTP ${res.status}`);
+    throw new Error(await readErrorMessage(res));
   }
 
   return res.json() as Promise<{ url: string }>;
@@ -112,8 +111,7 @@ export async function adminUploadVideo(file: File): Promise<{ url: string }> {
   });
 
   if (!res.ok) {
-    const body = await res.text();
-    throw new Error(body || `HTTP ${res.status}`);
+    throw new Error(await readErrorMessage(res));
   }
 
   return res.json() as Promise<{ url: string }>;
@@ -144,12 +142,28 @@ export function adminUpdateSettings(data: Partial<SiteSettings>): Promise<SiteSe
 }
 
 /** Import produse din XLSX */
-export async function adminImportProducts(file: File): Promise<{ importedCount: number }> {
+export interface ImportProductsResult {
+  importedCount: number;
+  dryRun: boolean;
+  imagesFound: number;
+  imagesSaved: number;
+  productsWithImage: number;
+  productsWithoutImage: number;
+  productsImageKept: number;
+}
+
+export async function adminImportProducts(
+  file: File,
+  opts: { dryRun?: boolean; overwriteImages?: boolean } = {},
+): Promise<ImportProductsResult> {
   const token = getToken();
   const formData = new FormData();
   formData.append('file', file);
 
-  const res = await fetch(`${BASE}/products/import`, {
+  const qs = new URLSearchParams();
+  if (opts.dryRun) qs.set('dryRun', 'true');
+  if (opts.overwriteImages) qs.set('overwriteImages', 'true');
+  const res = await fetch(`${BASE}/products/import${qs.size ? `?${qs}` : ''}`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -158,11 +172,10 @@ export async function adminImportProducts(file: File): Promise<{ importedCount: 
   });
 
   if (!res.ok) {
-    const body = await res.text();
-    throw new Error(body || `HTTP ${res.status}`);
+    throw new Error(await readErrorMessage(res));
   }
 
-  return res.json() as Promise<{ importedCount: number }>;
+  return res.json() as Promise<ImportProductsResult>;
 }
 
 // ─── Gestiune Utilizatori ────────────────────────────────────────────────────

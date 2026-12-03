@@ -10,10 +10,6 @@ export default function AdminOrdersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    loadOrders();
-  }, []);
-
   async function loadOrders() {
     try {
       const data = await adminGetOrders();
@@ -24,6 +20,10 @@ export default function AdminOrdersPage() {
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    loadOrders();
+  }, []);
 
   async function handleStatusChange(id: string, newStatus: string) {
     try {

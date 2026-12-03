@@ -18,3 +18,6 @@ npm-debug.log*
 Dockerfile
 **/Dockerfile
 **/.dockerignore
+# Static site assets must ship with the image (logo etc.)
+!frontend/public/**
+!backend-service/public/**

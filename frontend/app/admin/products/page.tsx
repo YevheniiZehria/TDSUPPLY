@@ -46,8 +46,12 @@ export default function AdminProductsPage() {
     setImporting(true);
     try {
       const res = await adminImportProducts(importFile);
-      setToast(`Import reușit: ${res.importedCount} produse procesate.`);
-      setTimeout(() => setToast(''), 4000);
+      setToast(
+        `Import reușit: ${res.importedCount} produse, ${res.productsWithImage} cu imagine din Excel` +
+          (res.productsImageKept ? ` (${res.productsImageKept} și-au păstrat imaginea existentă)` : '') +
+          '.',
+      );
+      setTimeout(() => setToast(''), 6000);
       setShowImportModal(false);
       setImportFile(null);
       loadProducts();
@@ -60,10 +64,6 @@ export default function AdminProductsPage() {
     }
   }
 
-  useEffect(() => {
-    loadProducts();
-  }, []);
-
   async function loadProducts() {
     setLoading(true);
     try {
@@ -75,6 +75,10 @@ export default function AdminProductsPage() {
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    loadProducts();
+  }, []);
 
   const filtered = useMemo(() => {
     let list = products;
@@ -283,7 +287,7 @@ export default function AdminProductsPage() {
             <div className="admin-modal-icon">🗑️</div>
             <h3 className="admin-modal-title">Confirmi ștergerea?</h3>
             <p className="admin-modal-text">
-              Produsul <strong>„{deleteTarget.name.ro}"</strong> ({deleteTarget.code}) va fi șters permanent.
+              Produsul <strong>„{deleteTarget.name.ro}”</strong> ({deleteTarget.code}) va fi șters permanent.
             </p>
             <div className="admin-modal-actions">
               <button className="admin-btn-danger" onClick={handleDelete} disabled={deleting}>

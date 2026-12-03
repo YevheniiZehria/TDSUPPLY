@@ -208,7 +208,7 @@ export default function AdminCategories() {
                 />
                 {!editingId && (
                   <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 8 }}>
-                    Codul intern (slug) va fi generat automat din acest câmp (ex: "Zirconia" devine "zirconia").
+                    Codul intern (slug) va fi generat automat din acest câmp (ex: „Zirconia” devine „zirconia”).
                   </p>
                 )}
               </div>
@@ -233,7 +233,7 @@ export default function AdminCategories() {
             <div className="admin-modal-icon">🗑️</div>
             <h3 className="admin-modal-title">Confirmi ștergerea?</h3>
             <p className="admin-modal-text">
-              Categoria <strong>„{deleteTarget.name.ro}"</strong> va fi ștearsă permanent.
+              Categoria <strong>„{deleteTarget.name.ro}”</strong> va fi ștearsă permanent.
             </p>
             <div className="admin-modal-actions">
               <button className="admin-btn-danger" onClick={handleDelete} disabled={deleting}>

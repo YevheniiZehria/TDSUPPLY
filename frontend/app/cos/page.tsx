@@ -248,7 +248,7 @@ export default function CartPage() {
         // item.slug: safe fallback - backend can lookup by slug too
         // item.id: legacy composite key (productId-variantLabel-color)
         let resolvedId = item.productId || item.slug || item.id;
-        let resolvedVariant = item.variantLabel;
+        const resolvedVariant = item.variantLabel;
 
         // Legacy fallback: if productId is missing and id looks like 'prod-XXX-variant',
         // we can't safely split, so send slug instead

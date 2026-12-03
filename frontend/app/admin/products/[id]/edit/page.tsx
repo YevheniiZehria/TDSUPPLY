@@ -763,7 +763,7 @@ export default function EditProductPage() {
             <div className="admin-modal-icon">⚠️</div>
             <h3 className="admin-modal-title">Ștergi produsul?</h3>
             <p className="admin-modal-text">
-              <strong>„{product?.name.ro}"</strong> va fi eliminat permanent.
+              <strong>„{product?.name.ro}”</strong> va fi eliminat permanent.
             </p>
             <div className="admin-modal-actions">
               <button className="admin-btn-danger" onClick={handleDelete} disabled={deleting}>

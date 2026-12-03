@@ -188,7 +188,12 @@ function CatalogContent() {
               {loadingProducts ? (
                 <div className="products-grid">
                   {Array.from({ length: 6 }).map((_, i) => (
-                    <div key={i} className="product-card" style={{ minHeight: 280, background: 'var(--surface-2)' }} />
+                    <div key={i} className="product-card skeleton-card" aria-hidden="true">
+                      <div className="skeleton skeleton-img" />
+                      <div className="skeleton skeleton-line w-40" />
+                      <div className="skeleton skeleton-line lg" />
+                      <div className="skeleton skeleton-line w-60" />
+                    </div>
                   ))}
                 </div>
                 ) : filtered.length === 0 ? (

@@ -1,5 +1,23 @@
 const apiEnv = process.env.NEXT_PUBLIC_API_URL || '';
-const BASE = apiEnv.endsWith('/api') ? apiEnv : (apiEnv ? `${apiEnv}/api` : '/api');
+const CLIENT_BASE = apiEnv.endsWith('/api') ? apiEnv : (apiEnv ? `${apiEnv}/api` : '/api');
+// Pe server (SSR, generateMetadata, sitemap) un URL relativ nu funcționează în Node —
+// apelăm direct backend-ul intern (fără prefixul /api, pe care îl elimină doar rewrite-ul Next).
+const SERVER_BASE = (process.env.BACKEND_INTERNAL_URL || 'http://localhost:3001').replace(/\/$/, '');
+const BASE = typeof window === 'undefined' ? SERVER_BASE : CLIENT_BASE;
+
+/** Extrage un mesaj lizibil dintr-un răspuns de eroare (JSON Nest sau text). */
+export async function readErrorMessage(res: Response, fallback?: string): Promise<string> {
+  const text = await res.text().catch(() => '');
+  try {
+    const data = JSON.parse(text) as { message?: string | string[] };
+    if (Array.isArray(data.message)) return data.message.join(' ');
+    if (data.message) return data.message;
+  } catch {
+    /* nu e JSON */
+  }
+  if (res.status >= 500) return 'Serverul nu răspunde momentan. Vă rugăm reîncercați în câteva momente.';
+  return text || fallback || `Eroare HTTP ${res.status}`;
+}
 
 export interface CategoryName { ro: string; en: string; }
 export interface Category {
@@ -51,7 +69,9 @@ export function getProductImageUrl(imagePath?: string | null): string {
 
 // Video-urile au nevoie de HTTP Range Requests pentru streaming/seeking.
 // Proxy-ul Next.js (rewrites) nu le suportă corect, deci folosim URL-ul direct al backend-ului.
-const BACKEND_DIRECT = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+// Fără NEXT_PUBLIC_API_URL (deploy public / container unic) folosim calea relativă prin proxy,
+// altfel vizitatorii ar primi http://localhost:3001 (propriul lor calculator).
+const BACKEND_DIRECT = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/api\/?$/, '');
 
 export function getProductVideoUrl(videoPath?: string | null): string {
   if (!videoPath) return '';

@@ -1,0 +1,54 @@
+# Local full stack (Postgres + app) — used by `npm run share` for a public Cloudflare link.
+# Override any value via a root .env file (gitignored). See .env.example.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASS:-postgres}
+      POSTGRES_DB: tdsupply
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d tdsupply"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    environment:
+      PORT: 8080
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: postgres
+      DB_PASS: ${DB_PASS:-postgres}
+      DB_NAME: tdsupply
+      DB_SYNC: "true"
+      # Postgres in compose has no TLS
+      DB_SSL: "false"
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
+      ALLOW_TUNNEL: "true"
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@local.test}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin123!}
+      ADMIN_ROLE: superadmin
+      ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:-change_me_admin_secret}
+      USER_JWT_SECRET: ${USER_JWT_SECRET:-change_me_user_secret}
+      TURNSTILE_SECRET: ${TURNSTILE_SECRET:-}
+      MAIL_HOST: ${MAIL_HOST:-smtp.ethereal.email}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USER: ${MAIL_USER:-}
+      MAIL_PASS: ${MAIL_PASS:-}
+    volumes:
+      - uploads:/app/backend-service/public
+
+volumes:
+  db-data:
+  uploads:
